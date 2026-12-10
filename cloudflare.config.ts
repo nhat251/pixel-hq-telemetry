@@ -7,7 +7,10 @@ export default defineConfig({
 		compatibilityDate: "2026-12-07",
 		entrypoint,
 		env: {
-			DB: bindings.d1({ name: "pixel-hq-telemetry" }),
+			DB: bindings.d1({
+				name: "pixel-hq-telemetry",
+				id: "f690a7e8-5db1-4388-939b-6f108bf93e43",
+			}),
 		},
 	},
 });
