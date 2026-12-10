@@ -1,0 +1,82 @@
+import { exports } from "cloudflare:workers";
+import { expect, it } from "vite-plus/test";
+
+const SAMPLE_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+
+it("rejects malformed ping payloads", async () => {
+	const badId = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: "not-a-uuid", event: "open", os: "windows", version: "1.8.21" }),
+	});
+	expect(badId.status).toBe(400);
+
+	const badEvent = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: SAMPLE_ID, event: "hack", os: "windows", version: "1.8.21" }),
+	});
+	expect(badEvent.status).toBe(400);
+});
+
+it("deduplicates daily open/play events per install id and reports accurate stats", async () => {
+	const firstOpen = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: SAMPLE_ID, event: "open", os: "windows", version: "1.8.21" }),
+	});
+	expect(firstOpen.status).toBe(202);
+	expect(await firstOpen.json()).toEqual({ ok: true, deduplicated: false });
+
+	const duplicateOpen = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: SAMPLE_ID, event: "open", os: "windows", version: "1.8.21" }),
+	});
+	expect(duplicateOpen.status).toBe(202);
+	expect(await duplicateOpen.json()).toEqual({ ok: true, deduplicated: true });
+
+	const play = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: SAMPLE_ID, event: "play", os: "windows", version: "1.8.22" }),
+	});
+	expect(play.status).toBe(202);
+	expect(await play.json()).toEqual({ ok: true, deduplicated: false });
+
+	const secondUserOpen = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: OTHER_ID, event: "open", os: "macos", version: "1.8.21" }),
+	});
+	expect(secondUserOpen.status).toBe(202);
+
+	const statsRes = await exports.default.fetch("https://example.com/stats");
+	expect(statsRes.status).toBe(200);
+	const stats = (await statsRes.json()) as {
+		today: { openDau: number; playDau: number; totalDau: number };
+		rolling: { wau7d: number; mau30d: number };
+		totals: { uniqueUsers: number; uniqueListeners: number };
+		byOs: { os: string; users: number; listeners: number }[];
+	};
+
+	expect(stats.today.openDau).toBe(2);
+	expect(stats.today.playDau).toBe(1);
+	expect(stats.today.totalDau).toBe(2);
+	expect(stats.rolling.wau7d).toBe(2);
+	expect(stats.rolling.mau30d).toBe(2);
+	expect(stats.totals.uniqueUsers).toBe(2);
+	expect(stats.totals.uniqueListeners).toBe(1);
+	expect(stats.byOs).toEqual(
+		expect.arrayContaining([
+			{ os: "windows", users: 1, listeners: 1 },
+			{ os: "macos", users: 1, listeners: 0 },
+		]),
+	);
+
+	const htmlRes = await exports.default.fetch("https://example.com/");
+	expect(htmlRes.status).toBe(200);
+	const html = await htmlRes.text();
+	expect(html).toContain("PIXEL HQ // MUSICBOX STATS");
+});
