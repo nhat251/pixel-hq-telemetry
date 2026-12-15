@@ -17,6 +17,7 @@ interface PingPayload {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERSION_RE = /^[a-zA-Z0-9._-]{1,24}$/;
+const LEGACY_FALLBACK_VERSION = "1.8.6";
 const ALLOWED_EVENTS = new Set<TelemetryEvent>(["open", "play", "active"]);
 const ALLOWED_OS = new Set<TelemetryOs>(["windows", "macos", "linux", "unknown"]);
 
@@ -102,7 +103,7 @@ function parsePing(raw: unknown): { ok: true; data: PingPayload } | { ok: false;
 	const rawOs = typeof obj.os === "string" ? obj.os.trim().toLowerCase() : "unknown";
 	const os: TelemetryOs = ALLOWED_OS.has(rawOs as TelemetryOs) ? (rawOs as TelemetryOs) : "unknown";
 	const rawVersion = typeof obj.version === "string" ? obj.version.trim().replace(/^v/i, "") : "";
-	const version = VERSION_RE.test(rawVersion) ? rawVersion : "unknown";
+	const version = VERSION_RE.test(rawVersion) && rawVersion !== LEGACY_FALLBACK_VERSION ? rawVersion : "unknown";
 	return { ok: true, data: { id, event, os, version } };
 }
 
@@ -262,7 +263,7 @@ async function computeStats(db: D1Database) {
 			.all<{ os: string; users: number }>(),
 		db
 			.prepare(
-				`SELECT version, COUNT(*) AS users
+				`SELECT CASE WHEN version = ?2 THEN 'unknown' ELSE version END AS version, COUNT(*) AS users
 				 FROM (
 					SELECT install_id, version,
 						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
@@ -273,7 +274,7 @@ async function computeStats(db: D1Database) {
 				 ORDER BY users DESC
 				 LIMIT 15`,
 			)
-			.bind(d29)
+			.bind(d29, LEGACY_FALLBACK_VERSION)
 			.all<{ version: string; users: number }>(),
 		db
 			.prepare(
@@ -295,7 +296,7 @@ async function computeStats(db: D1Database) {
 			.all<{ os: string; users: number; listeners: number }>(),
 		db
 			.prepare(
-				`SELECT version, COUNT(*) AS users
+				`SELECT CASE WHEN version = ?2 THEN 'unknown' ELSE version END AS version, COUNT(*) AS users
 				 FROM (
 					SELECT install_id, version,
 						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
@@ -306,7 +307,7 @@ async function computeStats(db: D1Database) {
 				 ORDER BY users DESC
 				 LIMIT 15`,
 			)
-			.bind(d29)
+			.bind(d29, LEGACY_FALLBACK_VERSION)
 			.all<{ version: string; users: number }>(),
 		db
 			.prepare(
