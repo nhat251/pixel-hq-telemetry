@@ -176,6 +176,8 @@ interface DailyRow {
 	openUsers: number;
 	playUsers: number;
 	activeUsers: number;
+	appActiveUsers: number;
+	musicUsers: number;
 }
 
 async function computeStats(db: D1Database) {
@@ -191,12 +193,13 @@ async function computeStats(db: D1Database) {
 					COUNT(DISTINCT CASE WHEN event = 'open' THEN install_id END) AS openDau,
 					COUNT(DISTINCT CASE WHEN event = 'play' THEN install_id END) AS playDau,
 					COUNT(DISTINCT CASE WHEN event = 'active' THEN install_id END) AS activeDau,
+					COUNT(DISTINCT CASE WHEN event IN ('open', 'play') THEN install_id END) AS musicDau,
 					COUNT(DISTINCT install_id) AS totalDau
 				 FROM daily_events
 				 WHERE day = ?1`,
 			)
 			.bind(today)
-			.first<{ openDau: number; playDau: number; activeDau: number; totalDau: number }>(),
+			.first<{ openDau: number; playDau: number; activeDau: number; musicDau: number; totalDau: number }>(),
 		db
 			.prepare(
 				`SELECT
@@ -205,20 +208,24 @@ async function computeStats(db: D1Database) {
 					COUNT(DISTINCT CASE WHEN day >= ?1 AND event = 'play' THEN install_id END) AS playWau7d,
 					COUNT(DISTINCT CASE WHEN day >= ?2 AND event = 'play' THEN install_id END) AS playMau30d,
 					COUNT(DISTINCT CASE WHEN day >= ?1 AND event = 'active' THEN install_id END) AS activeWau7d,
-					COUNT(DISTINCT CASE WHEN day >= ?2 AND event = 'active' THEN install_id END) AS activeMau30d
+					COUNT(DISTINCT CASE WHEN day >= ?2 AND event = 'active' THEN install_id END) AS activeMau30d,
+					COUNT(DISTINCT CASE WHEN day >= ?1 AND event IN ('open', 'play') THEN install_id END) AS musicWau7d,
+					COUNT(DISTINCT CASE WHEN day >= ?2 AND event IN ('open', 'play') THEN install_id END) AS musicMau30d
 				 FROM daily_events
 				 WHERE day >= ?2`,
 			)
 			.bind(d6, d29)
-			.first<{ wau7d: number; mau30d: number; playWau7d: number; playMau30d: number; activeWau7d: number; activeMau30d: number }>(),
+			.first<{ wau7d: number; mau30d: number; playWau7d: number; playMau30d: number; activeWau7d: number; activeMau30d: number; musicWau7d: number; musicMau30d: number }>(),
 		db
 			.prepare(
 				`SELECT
 					COUNT(*) AS uniqueUsers,
-					COUNT(CASE WHEN first_play_day IS NOT NULL THEN 1 END) AS uniqueListeners
+					COUNT(CASE WHEN first_play_day IS NOT NULL THEN 1 END) AS uniqueListeners,
+					(SELECT COUNT(DISTINCT install_id) FROM daily_events WHERE event = 'active') AS uniqueActiveUsers,
+					(SELECT COUNT(DISTINCT install_id) FROM daily_events WHERE event IN ('open', 'play')) AS uniqueMusicUsers
 				 FROM installs`,
 			)
-			.first<{ uniqueUsers: number; uniqueListeners: number }>(),
+			.first<{ uniqueUsers: number; uniqueListeners: number; uniqueActiveUsers: number; uniqueMusicUsers: number }>(),
 		db
 			.prepare(
 				`SELECT
@@ -245,7 +252,9 @@ async function computeStats(db: D1Database) {
 					day,
 					COUNT(DISTINCT CASE WHEN event = 'open' THEN install_id END) AS openUsers,
 					COUNT(DISTINCT CASE WHEN event = 'play' THEN install_id END) AS playUsers,
-					COUNT(DISTINCT install_id) AS activeUsers
+					COUNT(DISTINCT install_id) AS activeUsers,
+					COUNT(DISTINCT CASE WHEN event = 'active' THEN install_id END) AS appActiveUsers,
+					COUNT(DISTINCT CASE WHEN event IN ('open', 'play') THEN install_id END) AS musicUsers
 				 FROM daily_events
 				 WHERE day >= ?1
 				 GROUP BY day
@@ -262,6 +271,7 @@ async function computeStats(db: D1Database) {
 			openDau: Number(todayRow?.openDau ?? 0),
 			playDau: Number(todayRow?.playDau ?? 0),
 			activeDau: Number(todayRow?.activeDau ?? 0),
+			musicDau: Number(todayRow?.musicDau ?? 0),
 			totalDau: Number(todayRow?.totalDau ?? 0),
 		},
 		rolling: {
@@ -271,10 +281,14 @@ async function computeStats(db: D1Database) {
 			playMau30d: Number(rollingRow?.playMau30d ?? 0),
 			activeWau7d: Number(rollingRow?.activeWau7d ?? 0),
 			activeMau30d: Number(rollingRow?.activeMau30d ?? 0),
+			musicWau7d: Number(rollingRow?.musicWau7d ?? 0),
+			musicMau30d: Number(rollingRow?.musicMau30d ?? 0),
 		},
 		totals: {
 			uniqueUsers: Number(totalsRow?.uniqueUsers ?? 0),
 			uniqueListeners: Number(totalsRow?.uniqueListeners ?? 0),
+			uniqueActiveUsers: Number(totalsRow?.uniqueActiveUsers ?? 0),
+			uniqueMusicUsers: Number(totalsRow?.uniqueMusicUsers ?? 0),
 		},
 		byOs: osRows.results ?? [],
 		byVersion: versionRows.results ?? [],
@@ -287,14 +301,14 @@ function escapeHtml(text: string): string {
 }
 
 function renderDashboard(stats: Awaited<ReturnType<typeof computeStats>>): string {
-	const maxDaily = Math.max(1, ...stats.daily.map((d) => d.activeUsers));
+	const maxDaily = Math.max(1, ...stats.daily.map((d) => Math.max(d.appActiveUsers, d.musicUsers, d.playUsers)));
 	const bars = stats.daily
 		.map((d) => {
-			const hActive = Math.max(4, Math.round((d.activeUsers / maxDaily) * 110));
+			const hAppActive = d.appActiveUsers ? Math.max(4, Math.round((d.appActiveUsers / maxDaily) * 110)) : 0;
 			const hPlay = Math.round((d.playUsers / maxDaily) * 110);
-			return `<div class="bar-col" title="${escapeHtml(d.day)}: ${d.activeUsers} active (${d.playUsers} play, ${d.openUsers} open)">
+			return `<div class="bar-col" title="${escapeHtml(d.day)}: ${d.appActiveUsers} app active, ${d.musicUsers} musicbox (${d.playUsers} play, ${d.openUsers} open)">
 				<div class="bar-wrap">
-					<div class="bar-active" style="height:${hActive}px"></div>
+					<div class="bar-active" style="height:${hAppActive}px"></div>
 					<div class="bar-play" style="height:${hPlay}px"></div>
 				</div>
 				<span>${escapeHtml(d.day.slice(5))}</span>
@@ -346,15 +360,22 @@ function renderDashboard(stats: Awaited<ReturnType<typeof computeStats>>): strin
 <body>
 <div class="wrap">
   <h1><span>PIXEL HQ // USAGE STATS</span><span class="meta">Updated ${escapeHtml(stats.generatedAt)} · <a href="/stats">JSON</a></span></h1>
+  <div class="label">Pixel HQ — App Active</div>
   <div class="grid">
-    <div class="card"><div class="label">Today Active (DAU)</div><div class="val" style="color:var(--green)">${stats.today.totalDau}</div><div class="sub">${stats.today.playDau} play · ${stats.today.openDau} open</div></div>
-    <div class="card"><div class="label">7-Day Active (WAU)</div><div class="val" style="color:var(--blue)">${stats.rolling.wau7d}</div><div class="sub">${stats.rolling.playWau7d} listeners</div></div>
-    <div class="card"><div class="label">30-Day Active (MAU)</div><div class="val">${stats.rolling.mau30d}</div><div class="sub">${stats.rolling.playMau30d} listeners</div></div>
-    <div class="card"><div class="label">All-Time Installs</div><div class="val" style="color:var(--pink)">${stats.totals.uniqueUsers}</div><div class="sub">${stats.totals.uniqueListeners} ever played</div></div>
-    <div class="card"><div class="label">Pixel HQ Active (DAU)</div><div class="val" style="color:var(--blue)">${stats.today.activeDau}</div><div class="sub">${stats.rolling.activeWau7d} WAU · ${stats.rolling.activeMau30d} MAU</div></div>
+    <div class="card"><div class="label">Today Active (DAU)</div><div class="val" style="color:var(--blue)">${stats.today.activeDau}</div><div class="sub">launched Pixel HQ today</div></div>
+    <div class="card"><div class="label">7-Day Active (WAU)</div><div class="val" style="color:var(--blue)">${stats.rolling.activeWau7d}</div><div class="sub">launched Pixel HQ in 7 days</div></div>
+    <div class="card"><div class="label">30-Day Active (MAU)</div><div class="val" style="color:var(--blue)">${stats.rolling.activeMau30d}</div><div class="sub">launched Pixel HQ in 30 days</div></div>
+    <div class="card"><div class="label">All-Time Active Installs</div><div class="val" style="color:var(--blue)">${stats.totals.uniqueActiveUsers}</div><div class="sub">ever launched Pixel HQ</div></div>
+  </div>
+  <div class="label">MusicBox</div>
+  <div class="grid">
+    <div class="card"><div class="label">Today MusicBox (DAU)</div><div class="val" style="color:var(--green)">${stats.today.musicDau}</div><div class="sub">${stats.today.playDau} play · ${stats.today.openDau} open</div></div>
+    <div class="card"><div class="label">7-Day MusicBox (WAU)</div><div class="val" style="color:var(--green)">${stats.rolling.musicWau7d}</div><div class="sub">${stats.rolling.playWau7d} listeners</div></div>
+    <div class="card"><div class="label">30-Day MusicBox (MAU)</div><div class="val" style="color:var(--green)">${stats.rolling.musicMau30d}</div><div class="sub">${stats.rolling.playMau30d} listeners</div></div>
+    <div class="card"><div class="label">All-Time MusicBox Installs</div><div class="val" style="color:var(--pink)">${stats.totals.uniqueMusicUsers}</div><div class="sub">${stats.totals.uniqueListeners} ever played</div></div>
   </div>
   <div class="card">
-    <div class="label">Last 30 Days (Green = Play, Gray = Open)</div>
+    <div class="label">Last 30 Days (Gray = Pixel HQ Active, Green = MusicBox Play)</div>
     <div class="chart">${bars || '<span class="meta">No events recorded yet.</span>'}</div>
   </div>
   <div class="two">

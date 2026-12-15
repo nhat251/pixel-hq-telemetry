@@ -63,22 +63,31 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	const statsRes = await exports.default.fetch("https://example.com/stats");
 	expect(statsRes.status).toBe(200);
 	const stats = (await statsRes.json()) as {
-		today: { openDau: number; playDau: number; activeDau: number; totalDau: number };
-		rolling: { wau7d: number; mau30d: number; activeWau7d: number; activeMau30d: number };
-		totals: { uniqueUsers: number; uniqueListeners: number };
+		today: { openDau: number; playDau: number; activeDau: number; musicDau: number; totalDau: number };
+		rolling: { wau7d: number; mau30d: number; activeWau7d: number; activeMau30d: number; musicWau7d: number; musicMau30d: number };
+		totals: { uniqueUsers: number; uniqueListeners: number; uniqueActiveUsers: number; uniqueMusicUsers: number };
 		byOs: { os: string; users: number; listeners: number }[];
+		daily: { day: string; openUsers: number; playUsers: number; appActiveUsers: number; musicUsers: number }[];
 	};
 
 	expect(stats.today.openDau).toBe(2);
 	expect(stats.today.playDau).toBe(1);
 	expect(stats.today.activeDau).toBe(1);
+	expect(stats.today.musicDau).toBe(2);
 	expect(stats.today.totalDau).toBe(2);
 	expect(stats.rolling.activeWau7d).toBe(1);
 	expect(stats.rolling.activeMau30d).toBe(1);
+	expect(stats.rolling.musicWau7d).toBe(2);
+	expect(stats.rolling.musicMau30d).toBe(2);
 	expect(stats.rolling.wau7d).toBe(2);
 	expect(stats.rolling.mau30d).toBe(2);
 	expect(stats.totals.uniqueUsers).toBe(2);
 	expect(stats.totals.uniqueListeners).toBe(1);
+	expect(stats.totals.uniqueActiveUsers).toBe(1);
+	expect(stats.totals.uniqueMusicUsers).toBe(2);
+	expect(stats.daily.at(-1)).toEqual(
+		expect.objectContaining({ openUsers: 2, playUsers: 1, appActiveUsers: 1, musicUsers: 2 }),
+	);
 	expect(stats.byOs).toEqual(
 		expect.arrayContaining([
 			{ os: "windows", users: 1, listeners: 1 },
@@ -90,4 +99,7 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	expect(htmlRes.status).toBe(200);
 	const html = await htmlRes.text();
 	expect(html).toContain("PIXEL HQ // USAGE STATS");
+	expect(html).toContain("Pixel HQ — App Active");
+	expect(html).toContain("MusicBox");
+	expect(html).toContain("Today MusicBox (DAU)");
 });
