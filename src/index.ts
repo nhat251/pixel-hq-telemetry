@@ -270,7 +270,7 @@ async function computeStats(db: D1Database) {
 					 FROM daily_events
 					 WHERE day >= ?1 AND event = 'active'
 				 ) WHERE rn = 1
-				 GROUP BY 1
+				 GROUP BY CASE WHEN version = ?2 THEN 'unknown' ELSE version END
 				 ORDER BY users DESC
 				 LIMIT 15`,
 			)
@@ -303,7 +303,7 @@ async function computeStats(db: D1Database) {
 					 FROM daily_events
 					 WHERE day >= ?1 AND event IN ('open', 'play')
 				 ) WHERE rn = 1
-				 GROUP BY 1
+				 GROUP BY CASE WHEN version = ?2 THEN 'unknown' ELSE version END
 				 ORDER BY users DESC
 				 LIMIT 15`,
 			)
