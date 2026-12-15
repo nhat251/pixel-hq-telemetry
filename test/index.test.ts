@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 const SAMPLE_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+const THIRD_ID = "33333333-3333-4333-8333-333333333333";
 
 it("rejects malformed ping payloads", async () => {
 	const badId = await exports.default.fetch("https://example.com/ping", {
@@ -55,10 +56,18 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	const active = await exports.default.fetch("https://example.com/ping", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ id: SAMPLE_ID, event: "active", os: "windows", version: "1.8.22" }),
+		body: JSON.stringify({ id: SAMPLE_ID, event: "active", os: "windows", version: "1.8.26" }),
 	});
 	expect(active.status).toBe(202);
 	expect(await active.json()).toEqual({ ok: true, deduplicated: false });
+
+	const legacyVersionActive = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: THIRD_ID, event: "active", os: "linux", version: "1.8.13" }),
+	});
+	expect(legacyVersionActive.status).toBe(202);
+	expect(await legacyVersionActive.json()).toEqual({ ok: true, deduplicated: false });
 
 	const legacyVersionPlay = await exports.default.fetch("https://example.com/ping", {
 		method: "POST",
@@ -84,21 +93,21 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 
 	expect(stats.today.openDau).toBe(2);
 	expect(stats.today.playDau).toBe(2);
-	expect(stats.today.activeDau).toBe(1);
+	expect(stats.today.activeDau).toBe(2);
 	expect(stats.today.musicDau).toBe(2);
-	expect(stats.today.totalDau).toBe(2);
-	expect(stats.rolling.activeWau7d).toBe(1);
-	expect(stats.rolling.activeMau30d).toBe(1);
+	expect(stats.today.totalDau).toBe(3);
+	expect(stats.rolling.activeWau7d).toBe(2);
+	expect(stats.rolling.activeMau30d).toBe(2);
 	expect(stats.rolling.musicWau7d).toBe(2);
 	expect(stats.rolling.musicMau30d).toBe(2);
-	expect(stats.rolling.wau7d).toBe(2);
-	expect(stats.rolling.mau30d).toBe(2);
-	expect(stats.totals.uniqueUsers).toBe(2);
+	expect(stats.rolling.wau7d).toBe(3);
+	expect(stats.rolling.mau30d).toBe(3);
+	expect(stats.totals.uniqueUsers).toBe(3);
 	expect(stats.totals.uniqueListeners).toBe(2);
-	expect(stats.totals.uniqueActiveUsers).toBe(1);
+	expect(stats.totals.uniqueActiveUsers).toBe(2);
 	expect(stats.totals.uniqueMusicUsers).toBe(2);
 	expect(stats.daily.at(-1)).toEqual(
-		expect.objectContaining({ openUsers: 2, playUsers: 2, appActiveUsers: 1, musicUsers: 2 }),
+		expect.objectContaining({ openUsers: 2, playUsers: 2, appActiveUsers: 2, musicUsers: 2 }),
 	);
 	expect(stats.byOs).toEqual(
 		expect.arrayContaining([
@@ -106,8 +115,18 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 			{ os: "macos", users: 1, listeners: 1 },
 		]),
 	);
-	expect(stats.byOsActive).toEqual([{ os: "windows", users: 1 }]);
-	expect(stats.byVersionActive).toEqual([{ version: "1.8.22", users: 1 }]);
+	expect(stats.byOsActive).toEqual(
+		expect.arrayContaining([
+			{ os: "windows", users: 1 },
+			{ os: "linux", users: 1 },
+		]),
+	);
+	expect(stats.byVersionActive).toEqual(
+		expect.arrayContaining([
+			{ version: "1.8.26", users: 1 },
+			{ version: "unknown", users: 1 },
+		]),
+	);
 	expect(stats.byOsMusic).toEqual(
 		expect.arrayContaining([
 			{ os: "windows", users: 1, listeners: 1 },
