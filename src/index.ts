@@ -186,7 +186,7 @@ async function computeStats(db: D1Database) {
 	const d6 = daysAgo(6);
 	const d29 = daysAgo(29);
 
-	const [todayRow, rollingRow, totalsRow, osRows, versionRows, dailyRows] = await Promise.all([
+	const [todayRow, rollingRow, totalsRow, osRows, versionRows, activeOsRows, activeVersionRows, musicOsRows, musicVersionRows, dailyRows] = await Promise.all([
 		db
 			.prepare(
 				`SELECT
@@ -248,6 +248,68 @@ async function computeStats(db: D1Database) {
 			.all<{ version: string; users: number }>(),
 		db
 			.prepare(
+				`SELECT os, COUNT(*) AS users
+				 FROM (
+					SELECT install_id, os,
+						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
+					 FROM daily_events
+					 WHERE day >= ?1 AND event = 'active'
+				 ) WHERE rn = 1
+				 GROUP BY os
+				 ORDER BY users DESC`,
+			)
+			.bind(d29)
+			.all<{ os: string; users: number }>(),
+		db
+			.prepare(
+				`SELECT version, COUNT(*) AS users
+				 FROM (
+					SELECT install_id, version,
+						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
+					 FROM daily_events
+					 WHERE day >= ?1 AND event = 'active'
+				 ) WHERE rn = 1
+				 GROUP BY version
+				 ORDER BY users DESC
+				 LIMIT 15`,
+			)
+			.bind(d29)
+			.all<{ version: string; users: number }>(),
+		db
+			.prepare(
+				`SELECT os, COUNT(*) AS users, COUNT(CASE WHEN played THEN 1 END) AS listeners
+				 FROM (
+					SELECT install_id, os, played,
+						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rid DESC) AS rn
+					 FROM (
+						SELECT install_id, day, created_at, rowid AS rid, os, event,
+							MAX(CASE WHEN event = 'play' THEN 1 ELSE 0 END) OVER (PARTITION BY install_id) AS played
+						 FROM daily_events
+						 WHERE day >= ?1 AND event IN ('open', 'play')
+					 )
+				 ) WHERE rn = 1
+				 GROUP BY os
+				 ORDER BY users DESC`,
+			)
+			.bind(d29)
+			.all<{ os: string; users: number; listeners: number }>(),
+		db
+			.prepare(
+				`SELECT version, COUNT(*) AS users
+				 FROM (
+					SELECT install_id, version,
+						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
+					 FROM daily_events
+					 WHERE day >= ?1 AND event IN ('open', 'play')
+				 ) WHERE rn = 1
+				 GROUP BY version
+				 ORDER BY users DESC
+				 LIMIT 15`,
+			)
+			.bind(d29)
+			.all<{ version: string; users: number }>(),
+		db
+			.prepare(
 				`SELECT
 					day,
 					COUNT(DISTINCT CASE WHEN event = 'open' THEN install_id END) AS openUsers,
@@ -292,6 +354,10 @@ async function computeStats(db: D1Database) {
 		},
 		byOs: osRows.results ?? [],
 		byVersion: versionRows.results ?? [],
+		byOsActive: activeOsRows.results ?? [],
+		byVersionActive: activeVersionRows.results ?? [],
+		byOsMusic: musicOsRows.results ?? [],
+		byVersionMusic: musicVersionRows.results ?? [],
 		daily: dailyRows.results ?? [],
 	};
 }
@@ -316,14 +382,19 @@ function renderDashboard(stats: Awaited<ReturnType<typeof computeStats>>): strin
 		})
 		.join("");
 
-	const osRows = stats.byOs
-		.map(
-			(r) =>
-				`<tr><td>${escapeHtml(r.os)}</td><td>${r.users}</td><td>${r.listeners}</td></tr>`,
-		)
+	const activeOsRows = stats.byOsActive
+		.map((r) => `<tr><td>${escapeHtml(r.os)}</td><td>${r.users}</td></tr>`)
 		.join("");
 
-	const versionRows = stats.byVersion
+	const activeVersionRows = stats.byVersionActive
+		.map((r) => `<tr><td>${escapeHtml(r.version)}</td><td>${r.users}</td></tr>`)
+		.join("");
+
+	const musicOsRows = stats.byOsMusic
+		.map((r) => `<tr><td>${escapeHtml(r.os)}</td><td>${r.users}</td><td>${r.listeners}</td></tr>`)
+		.join("");
+
+	const musicVersionRows = stats.byVersionMusic
 		.map((r) => `<tr><td>${escapeHtml(r.version)}</td><td>${r.users}</td></tr>`)
 		.join("");
 
@@ -379,8 +450,10 @@ function renderDashboard(stats: Awaited<ReturnType<typeof computeStats>>): strin
     <div class="chart">${bars || '<span class="meta">No events recorded yet.</span>'}</div>
   </div>
   <div class="two">
-    <div class="card"><div class="label">By OS</div><table><thead><tr><th>OS</th><th>Users</th><th>Played</th></tr></thead><tbody>${osRows || '<tr><td colspan="3" class="meta">No data</td></tr>'}</tbody></table></div>
-    <div class="card"><div class="label">By Version</div><table><thead><tr><th>Version</th><th>Users</th></tr></thead><tbody>${versionRows || '<tr><td colspan="2" class="meta">No data</td></tr>'}</tbody></table></div>
+    <div class="card"><div class="label">By OS — App Active (30d)</div><table><thead><tr><th>OS</th><th>Users</th></tr></thead><tbody>${activeOsRows || '<tr><td colspan="2" class="meta">No data</td></tr>'}</tbody></table></div>
+    <div class="card"><div class="label">By Version — App Active (30d)</div><table><thead><tr><th>Version</th><th>Users</th></tr></thead><tbody>${activeVersionRows || '<tr><td colspan="2" class="meta">No data</td></tr>'}</tbody></table></div>
+    <div class="card"><div class="label">By OS — MusicBox (30d)</div><table><thead><tr><th>OS</th><th>Users</th><th>Played</th></tr></thead><tbody>${musicOsRows || '<tr><td colspan="3" class="meta">No data</td></tr>'}</tbody></table></div>
+    <div class="card"><div class="label">By Version — MusicBox (30d)</div><table><thead><tr><th>Version</th><th>Users</th></tr></thead><tbody>${musicVersionRows || '<tr><td colspan="2" class="meta">No data</td></tr>'}</tbody></table></div>
   </div>
 </div>
 </body>
