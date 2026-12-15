@@ -67,6 +67,10 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 		rolling: { wau7d: number; mau30d: number; activeWau7d: number; activeMau30d: number; musicWau7d: number; musicMau30d: number };
 		totals: { uniqueUsers: number; uniqueListeners: number; uniqueActiveUsers: number; uniqueMusicUsers: number };
 		byOs: { os: string; users: number; listeners: number }[];
+		byOsActive: { os: string; users: number }[];
+		byVersionActive: { version: string; users: number }[];
+		byOsMusic: { os: string; users: number; listeners: number }[];
+		byVersionMusic: { version: string; users: number }[];
 		daily: { day: string; openUsers: number; playUsers: number; appActiveUsers: number; musicUsers: number }[];
 	};
 
@@ -94,6 +98,20 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 			{ os: "macos", users: 1, listeners: 0 },
 		]),
 	);
+	expect(stats.byOsActive).toEqual([{ os: "windows", users: 1 }]);
+	expect(stats.byVersionActive).toEqual([{ version: "1.8.22", users: 1 }]);
+	expect(stats.byOsMusic).toEqual(
+		expect.arrayContaining([
+			{ os: "windows", users: 1, listeners: 1 },
+			{ os: "macos", users: 1, listeners: 0 },
+		]),
+	);
+	expect(stats.byVersionMusic).toEqual(
+		expect.arrayContaining([
+			{ version: "1.8.22", users: 1 },
+			{ version: "1.8.21", users: 1 },
+		]),
+	);
 
 	const htmlRes = await exports.default.fetch("https://example.com/");
 	expect(htmlRes.status).toBe(200);
@@ -102,4 +120,6 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	expect(html).toContain("Pixel HQ — App Active");
 	expect(html).toContain("MusicBox");
 	expect(html).toContain("Today MusicBox (DAU)");
+	expect(html).toContain("By Version — App Active (30d)");
+	expect(html).toContain("By Version — MusicBox (30d)");
 });
