@@ -17,7 +17,30 @@ interface PingPayload {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERSION_RE = /^[a-zA-Z0-9._-]{1,24}$/;
-const LEGACY_FALLBACK_VERSION = "1.8.6";
+const MIN_VERSION_BY_EVENT: Record<TelemetryEvent, string> = { open: "1.8.22", play: "1.8.22", active: "1.8.26" };
+
+function isVersionAtLeast(version: string, minimum: string): boolean {
+	const parts = (value: string) => value.split(".").map((segment) => parseInt(segment, 10) || 0);
+	const actual = parts(version);
+	const floor = parts(minimum);
+	for (let i = 0; i < Math.max(actual.length, floor.length); i++) {
+		if ((actual[i] ?? 0) !== (floor[i] ?? 0)) return (actual[i] ?? 0) > (floor[i] ?? 0);
+	}
+	return true;
+}
+
+function mergeVersionBuckets(rows: { version: string; users: number }[], event: TelemetryEvent): { version: string; users: number }[] {
+	const merged = new Map<string, number>();
+	for (const row of rows) {
+		const version = row.version !== "unknown" && isVersionAtLeast(row.version, MIN_VERSION_BY_EVENT[event]) ? row.version : "unknown";
+		merged.set(version, (merged.get(version) ?? 0) + row.users);
+	}
+	return [...merged]
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, 15)
+		.map(([version, users]) => ({ version, users }));
+}
+
 const ALLOWED_EVENTS = new Set<TelemetryEvent>(["open", "play", "active"]);
 const ALLOWED_OS = new Set<TelemetryOs>(["windows", "macos", "linux", "unknown"]);
 
@@ -103,7 +126,8 @@ function parsePing(raw: unknown): { ok: true; data: PingPayload } | { ok: false;
 	const rawOs = typeof obj.os === "string" ? obj.os.trim().toLowerCase() : "unknown";
 	const os: TelemetryOs = ALLOWED_OS.has(rawOs as TelemetryOs) ? (rawOs as TelemetryOs) : "unknown";
 	const rawVersion = typeof obj.version === "string" ? obj.version.trim().replace(/^v/i, "") : "";
-	const version = VERSION_RE.test(rawVersion) && rawVersion !== LEGACY_FALLBACK_VERSION ? rawVersion : "unknown";
+	const version =
+		VERSION_RE.test(rawVersion) && isVersionAtLeast(rawVersion, MIN_VERSION_BY_EVENT[event]) ? rawVersion : "unknown";
 	return { ok: true, data: { id, event, os, version } };
 }
 
@@ -263,18 +287,17 @@ async function computeStats(db: D1Database) {
 			.all<{ os: string; users: number }>(),
 		db
 			.prepare(
-				`SELECT CASE WHEN version = ?2 THEN 'unknown' ELSE version END AS version, COUNT(*) AS users
+				`SELECT version, COUNT(*) AS users
 				 FROM (
 					SELECT install_id, version,
 						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
 					 FROM daily_events
 					 WHERE day >= ?1 AND event = 'active'
 				 ) WHERE rn = 1
-				 GROUP BY CASE WHEN version = ?2 THEN 'unknown' ELSE version END
-				 ORDER BY users DESC
-				 LIMIT 15`,
+				 GROUP BY version
+				 ORDER BY users DESC`,
 			)
-			.bind(d29, LEGACY_FALLBACK_VERSION)
+			.bind(d29)
 			.all<{ version: string; users: number }>(),
 		db
 			.prepare(
@@ -296,18 +319,17 @@ async function computeStats(db: D1Database) {
 			.all<{ os: string; users: number; listeners: number }>(),
 		db
 			.prepare(
-				`SELECT CASE WHEN version = ?2 THEN 'unknown' ELSE version END AS version, COUNT(*) AS users
+				`SELECT version, COUNT(*) AS users
 				 FROM (
 					SELECT install_id, version,
 						ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC, created_at DESC, rowid DESC) AS rn
 					 FROM daily_events
 					 WHERE day >= ?1 AND event IN ('open', 'play')
 				 ) WHERE rn = 1
-				 GROUP BY CASE WHEN version = ?2 THEN 'unknown' ELSE version END
-				 ORDER BY users DESC
-				 LIMIT 15`,
+				 GROUP BY version
+				 ORDER BY users DESC`,
 			)
-			.bind(d29, LEGACY_FALLBACK_VERSION)
+			.bind(d29)
 			.all<{ version: string; users: number }>(),
 		db
 			.prepare(
@@ -356,9 +378,9 @@ async function computeStats(db: D1Database) {
 		byOs: osRows.results ?? [],
 		byVersion: versionRows.results ?? [],
 		byOsActive: activeOsRows.results ?? [],
-		byVersionActive: activeVersionRows.results ?? [],
+		byVersionActive: mergeVersionBuckets(activeVersionRows.results ?? [], "active"),
 		byOsMusic: musicOsRows.results ?? [],
-		byVersionMusic: musicVersionRows.results ?? [],
+		byVersionMusic: mergeVersionBuckets(musicVersionRows.results ?? [], "open"),
 		daily: dailyRows.results ?? [],
 	};
 }
