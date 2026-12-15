@@ -120,6 +120,8 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 			{ version: "unknown", users: 1 },
 		]),
 	);
+	expect(new Set(stats.byVersionMusic.map((r) => r.version)).size).toBe(stats.byVersionMusic.length);
+	expect(new Set(stats.byVersionActive.map((r) => r.version)).size).toBe(stats.byVersionActive.length);
 
 	const htmlRes = await exports.default.fetch("https://example.com/");
 	expect(htmlRes.status).toBe(200);
