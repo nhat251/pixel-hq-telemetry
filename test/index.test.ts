@@ -52,18 +52,29 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	});
 	expect(secondUserOpen.status).toBe(202);
 
+	const active = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: SAMPLE_ID, event: "active", os: "windows", version: "1.8.22" }),
+	});
+	expect(active.status).toBe(202);
+	expect(await active.json()).toEqual({ ok: true, deduplicated: false });
+
 	const statsRes = await exports.default.fetch("https://example.com/stats");
 	expect(statsRes.status).toBe(200);
 	const stats = (await statsRes.json()) as {
-		today: { openDau: number; playDau: number; totalDau: number };
-		rolling: { wau7d: number; mau30d: number };
+		today: { openDau: number; playDau: number; activeDau: number; totalDau: number };
+		rolling: { wau7d: number; mau30d: number; activeWau7d: number; activeMau30d: number };
 		totals: { uniqueUsers: number; uniqueListeners: number };
 		byOs: { os: string; users: number; listeners: number }[];
 	};
 
 	expect(stats.today.openDau).toBe(2);
 	expect(stats.today.playDau).toBe(1);
+	expect(stats.today.activeDau).toBe(1);
 	expect(stats.today.totalDau).toBe(2);
+	expect(stats.rolling.activeWau7d).toBe(1);
+	expect(stats.rolling.activeMau30d).toBe(1);
 	expect(stats.rolling.wau7d).toBe(2);
 	expect(stats.rolling.mau30d).toBe(2);
 	expect(stats.totals.uniqueUsers).toBe(2);
@@ -78,5 +89,5 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	const htmlRes = await exports.default.fetch("https://example.com/");
 	expect(htmlRes.status).toBe(200);
 	const html = await htmlRes.text();
-	expect(html).toContain("PIXEL HQ // MUSICBOX STATS");
+	expect(html).toContain("PIXEL HQ // USAGE STATS");
 });

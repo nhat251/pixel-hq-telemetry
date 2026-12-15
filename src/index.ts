@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 
-type TelemetryEvent = "open" | "play";
+type TelemetryEvent = "open" | "play" | "active";
 type TelemetryOs = "windows" | "macos" | "linux" | "unknown";
 
 interface WorkerEnv {
@@ -17,7 +17,7 @@ interface PingPayload {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERSION_RE = /^[a-zA-Z0-9._-]{1,24}$/;
-const ALLOWED_EVENTS = new Set<TelemetryEvent>(["open", "play"]);
+const ALLOWED_EVENTS = new Set<TelemetryEvent>(["open", "play", "active"]);
 const ALLOWED_OS = new Set<TelemetryOs>(["windows", "macos", "linux", "unknown"]);
 
 const CORS_HEADERS: Record<string, string> = {
@@ -190,24 +190,27 @@ async function computeStats(db: D1Database) {
 				`SELECT
 					COUNT(DISTINCT CASE WHEN event = 'open' THEN install_id END) AS openDau,
 					COUNT(DISTINCT CASE WHEN event = 'play' THEN install_id END) AS playDau,
+					COUNT(DISTINCT CASE WHEN event = 'active' THEN install_id END) AS activeDau,
 					COUNT(DISTINCT install_id) AS totalDau
 				 FROM daily_events
 				 WHERE day = ?1`,
 			)
 			.bind(today)
-			.first<{ openDau: number; playDau: number; totalDau: number }>(),
+			.first<{ openDau: number; playDau: number; activeDau: number; totalDau: number }>(),
 		db
 			.prepare(
 				`SELECT
 					COUNT(DISTINCT CASE WHEN day >= ?1 THEN install_id END) AS wau7d,
 					COUNT(DISTINCT CASE WHEN day >= ?2 THEN install_id END) AS mau30d,
 					COUNT(DISTINCT CASE WHEN day >= ?1 AND event = 'play' THEN install_id END) AS playWau7d,
-					COUNT(DISTINCT CASE WHEN day >= ?2 AND event = 'play' THEN install_id END) AS playMau30d
+					COUNT(DISTINCT CASE WHEN day >= ?2 AND event = 'play' THEN install_id END) AS playMau30d,
+					COUNT(DISTINCT CASE WHEN day >= ?1 AND event = 'active' THEN install_id END) AS activeWau7d,
+					COUNT(DISTINCT CASE WHEN day >= ?2 AND event = 'active' THEN install_id END) AS activeMau30d
 				 FROM daily_events
 				 WHERE day >= ?2`,
 			)
 			.bind(d6, d29)
-			.first<{ wau7d: number; mau30d: number; playWau7d: number; playMau30d: number }>(),
+			.first<{ wau7d: number; mau30d: number; playWau7d: number; playMau30d: number; activeWau7d: number; activeMau30d: number }>(),
 		db
 			.prepare(
 				`SELECT
@@ -258,6 +261,7 @@ async function computeStats(db: D1Database) {
 			day: today,
 			openDau: Number(todayRow?.openDau ?? 0),
 			playDau: Number(todayRow?.playDau ?? 0),
+			activeDau: Number(todayRow?.activeDau ?? 0),
 			totalDau: Number(todayRow?.totalDau ?? 0),
 		},
 		rolling: {
@@ -265,6 +269,8 @@ async function computeStats(db: D1Database) {
 			mau30d: Number(rollingRow?.mau30d ?? 0),
 			playWau7d: Number(rollingRow?.playWau7d ?? 0),
 			playMau30d: Number(rollingRow?.playMau30d ?? 0),
+			activeWau7d: Number(rollingRow?.activeWau7d ?? 0),
+			activeMau30d: Number(rollingRow?.activeMau30d ?? 0),
 		},
 		totals: {
 			uniqueUsers: Number(totalsRow?.uniqueUsers ?? 0),
@@ -312,7 +318,7 @@ function renderDashboard(stats: Awaited<ReturnType<typeof computeStats>>): strin
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Pixel HQ · MusicBox Telemetry</title>
+<title>Pixel HQ · Usage Telemetry</title>
 <style>
   :root { color-scheme: dark; --bg:#11111b; --card:#181825; --line:#313244; --text:#cdd6f4; --muted:#a6adc8; --blue:#89b4fa; --green:#a6e3a1; --pink:#f38ba8; }
   * { box-sizing: border-box; }
@@ -339,12 +345,13 @@ function renderDashboard(stats: Awaited<ReturnType<typeof computeStats>>): strin
 </head>
 <body>
 <div class="wrap">
-  <h1><span>PIXEL HQ // MUSICBOX STATS</span><span class="meta">Updated ${escapeHtml(stats.generatedAt)} · <a href="/stats">JSON</a></span></h1>
+  <h1><span>PIXEL HQ // USAGE STATS</span><span class="meta">Updated ${escapeHtml(stats.generatedAt)} · <a href="/stats">JSON</a></span></h1>
   <div class="grid">
     <div class="card"><div class="label">Today Active (DAU)</div><div class="val" style="color:var(--green)">${stats.today.totalDau}</div><div class="sub">${stats.today.playDau} play · ${stats.today.openDau} open</div></div>
     <div class="card"><div class="label">7-Day Active (WAU)</div><div class="val" style="color:var(--blue)">${stats.rolling.wau7d}</div><div class="sub">${stats.rolling.playWau7d} listeners</div></div>
     <div class="card"><div class="label">30-Day Active (MAU)</div><div class="val">${stats.rolling.mau30d}</div><div class="sub">${stats.rolling.playMau30d} listeners</div></div>
     <div class="card"><div class="label">All-Time Installs</div><div class="val" style="color:var(--pink)">${stats.totals.uniqueUsers}</div><div class="sub">${stats.totals.uniqueListeners} ever played</div></div>
+    <div class="card"><div class="label">Pixel HQ Active (DAU)</div><div class="val" style="color:var(--blue)">${stats.today.activeDau}</div><div class="sub">${stats.rolling.activeWau7d} WAU · ${stats.rolling.activeMau30d} MAU</div></div>
   </div>
   <div class="card">
     <div class="label">Last 30 Days (Green = Play, Gray = Open)</div>

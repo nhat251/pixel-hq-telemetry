@@ -4,7 +4,7 @@ Anonymous MusicBox usage telemetry collector for [Pixel HQ](https://github.com/b
 
 ## Endpoints
 
-- `POST /ping` — record a daily deduplicated anonymous event (`open` | `play`)
+- `POST /ping` — record a daily deduplicated anonymous event (`open` | `play` | `active`)
 - `GET /stats` — aggregated JSON summary (DAU, WAU, MAU, OS, version, 30-day series)
 - `GET /` — lightweight HTML dashboard
 - `GET /health` — liveness check
