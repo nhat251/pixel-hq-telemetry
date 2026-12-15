@@ -60,6 +60,14 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	expect(active.status).toBe(202);
 	expect(await active.json()).toEqual({ ok: true, deduplicated: false });
 
+	const legacyVersionPlay = await exports.default.fetch("https://example.com/ping", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: OTHER_ID, event: "play", os: "macos", version: "1.8.6" }),
+	});
+	expect(legacyVersionPlay.status).toBe(202);
+	expect(await legacyVersionPlay.json()).toEqual({ ok: true, deduplicated: false });
+
 	const statsRes = await exports.default.fetch("https://example.com/stats");
 	expect(statsRes.status).toBe(200);
 	const stats = (await statsRes.json()) as {
@@ -75,7 +83,7 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	};
 
 	expect(stats.today.openDau).toBe(2);
-	expect(stats.today.playDau).toBe(1);
+	expect(stats.today.playDau).toBe(2);
 	expect(stats.today.activeDau).toBe(1);
 	expect(stats.today.musicDau).toBe(2);
 	expect(stats.today.totalDau).toBe(2);
@@ -86,16 +94,16 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	expect(stats.rolling.wau7d).toBe(2);
 	expect(stats.rolling.mau30d).toBe(2);
 	expect(stats.totals.uniqueUsers).toBe(2);
-	expect(stats.totals.uniqueListeners).toBe(1);
+	expect(stats.totals.uniqueListeners).toBe(2);
 	expect(stats.totals.uniqueActiveUsers).toBe(1);
 	expect(stats.totals.uniqueMusicUsers).toBe(2);
 	expect(stats.daily.at(-1)).toEqual(
-		expect.objectContaining({ openUsers: 2, playUsers: 1, appActiveUsers: 1, musicUsers: 2 }),
+		expect.objectContaining({ openUsers: 2, playUsers: 2, appActiveUsers: 1, musicUsers: 2 }),
 	);
 	expect(stats.byOs).toEqual(
 		expect.arrayContaining([
 			{ os: "windows", users: 1, listeners: 1 },
-			{ os: "macos", users: 1, listeners: 0 },
+			{ os: "macos", users: 1, listeners: 1 },
 		]),
 	);
 	expect(stats.byOsActive).toEqual([{ os: "windows", users: 1 }]);
@@ -103,13 +111,13 @@ it("deduplicates daily open/play events per install id and reports accurate stat
 	expect(stats.byOsMusic).toEqual(
 		expect.arrayContaining([
 			{ os: "windows", users: 1, listeners: 1 },
-			{ os: "macos", users: 1, listeners: 0 },
+			{ os: "macos", users: 1, listeners: 1 },
 		]),
 	);
 	expect(stats.byVersionMusic).toEqual(
 		expect.arrayContaining([
 			{ version: "1.8.22", users: 1 },
-			{ version: "1.8.21", users: 1 },
+			{ version: "unknown", users: 1 },
 		]),
 	);
 
